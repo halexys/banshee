@@ -692,17 +692,19 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, ev| match ev {
-            WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                let _ = w.hide();
-            }
             // the quick panel behaves like a popup: gone as soon as it loses focus
             WindowEvent::Focused(false) if w.label() == "panel" => {
-                let _ = w.hide();
+                let _ = w.destroy();
                 tray::panel_hidden_now();
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Banshee");
+        .build(tauri::generate_context!())
+        .expect("error while building Banshee")
+        .run(|_app, ev| {
+            // closing the last window keeps Banshee running in the tray; only "Salir" quits
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = ev {
+                api.prevent_exit();
+            }
+        });
 }

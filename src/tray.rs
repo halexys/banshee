@@ -87,7 +87,7 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>, st: &Status) {
 
 /// Shows the quick panel in the top-right corner, under GNOME's top bar.
 pub fn show_panel<R: Runtime>(app: &AppHandle<R>) {
-    let Some(w) = app.get_webview_window("panel") else { return };
+    let Some(w) = window(app, "panel") else { return };
     if let Ok(Some(m)) = w.current_monitor().or_else(|_| w.primary_monitor()) {
         let sc = m.scale_factor();
         let (mx, my) = (m.position().x, m.position().y);
@@ -111,14 +111,13 @@ pub fn panel_hidden_now() {
 
 pub fn hide_panel<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("panel") {
-        let _ = w.hide();
+        let _ = w.destroy();
         panel_hidden_now();
     }
 }
 
 pub fn toggle_panel<R: Runtime>(app: &AppHandle<R>) {
-    let Some(w) = app.get_webview_window("panel") else { return };
-    if w.is_visible().unwrap_or(false) {
+    if app.get_webview_window("panel").is_some() {
         hide_panel(app);
         return;
     }
@@ -137,9 +136,23 @@ pub fn set_visible<R: Runtime>(app: &AppHandle<R>, on: bool) {
 
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     hide_panel(app);
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = window(app, "main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+}
+
+/// Windows exist only while shown: closing one destroys it and frees its WebKit process
+/// (~50 MB each), so Banshee idles in the tray with no web view at all. This returns the
+/// open window or builds it again from its entry in tauri.conf.json.
+pub fn window<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<tauri::WebviewWindow<R>> {
+    if let Some(w) = app.get_webview_window(label) {
+        return Some(w);
+    }
+    let cfg = app.config().app.windows.iter().find(|w| w.label == label)?.clone();
+    tauri::WebviewWindowBuilder::from_config(app, &cfg)
+        .and_then(|b| b.build())
+        .map_err(|e| eprintln!("window {label}: {e}"))
+        .ok()
 }
