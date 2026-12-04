@@ -23,6 +23,8 @@ struct App {
     /// last time the GNOME extension polled us (it then owns the top-bar icon)
     ext_seen: Mutex<Option<std::time::Instant>>,
     tray_hidden: std::sync::atomic::AtomicBool,
+    /// a window (main or quick panel) is showing details; set by the background loop
+    ui_open: std::sync::atomic::AtomicBool,
     /// extension connections waiting for OSD events
     osd_subs: Mutex<Vec<std::os::unix::net::UnixStream>>,
 }
@@ -58,9 +60,24 @@ struct FansView {
 // ---------- shared logic (UI commands, tray and CLI all go through here) ----------
 
 impl App {
+    /// With no window open only the cheap fields are read; the window-only ones keep their
+    /// last values (refreshed on the next tick once a window shows up).
     fn resample(&self) -> Status {
-        let s = self.sampler.sample();
-        *self.status.lock().unwrap() = s.clone();
+        let full = self.ui_open.load(std::sync::atomic::Ordering::Relaxed);
+        let mut s = self.sampler.sample(full);
+        let mut cur = self.status.lock().unwrap();
+        if !full {
+            s.fn_right = cur.fn_right;
+            s.kbd = cur.kbd;
+            s.cpu_fan_pct = cur.cpu_fan_pct;
+            s.rpm_cpu = cur.rpm_cpu;
+            s.rpm_gpu = cur.rpm_gpu;
+            s.battery = cur.battery.clone();
+            s.duty_cpu = cur.duty_cpu;
+            s.duty_gpu = cur.duty_gpu;
+            s.fan_temps = cur.fan_temps.clone();
+        }
+        *cur = s.clone();
         s
     }
 
@@ -387,6 +404,8 @@ fn spawn_poller<R: Runtime>(app: AppHandle<R>, st: Shared) {
             let now = SystemTime::now();
             let gap = now.duration_since(last_wall).unwrap_or_default();
             last_wall = now;
+            let open = app.get_webview_window("main").is_some() || app.get_webview_window("panel").is_some();
+            st.ui_open.store(open, std::sync::atomic::Ordering::Relaxed);
 
             // Woke from sleep (the EC may come back in other modes): re-assert settings.
             // Also catches travel mode expiring.
@@ -511,7 +530,7 @@ fn cli(args: &[String]) -> Option<i32> {
             }
         }
         "--status" => {
-            println!("{}", serde_json::to_string_pretty(&Sampler::new().sample()).unwrap_or_default());
+            println!("{}", serde_json::to_string_pretty(&Sampler::new().sample(true)).unwrap_or_default());
             Ok(())
         }
         _ => return None,
@@ -647,6 +666,7 @@ fn main() {
         cfg: Mutex::new(cfg),
         ext_seen: Mutex::new(None),
         tray_hidden: std::sync::atomic::AtomicBool::new(false),
+        ui_open: std::sync::atomic::AtomicBool::new(false),
         osd_subs: Mutex::new(Vec::new()),
     });
     extension::install();

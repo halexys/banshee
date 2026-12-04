@@ -77,6 +77,18 @@ pub fn debug_loaded() -> bool {
 
 // ---------- EC ----------
 
+/// msi-ec keeps one global address for `ec_get`: the write and the read must not interleave.
+static EC_GET: Mutex<()> = Mutex::new(());
+
+/// One EC byte through `debug/ec_get` (write the address, read it back). A single EC
+/// transaction, where `ec_dump` costs 256 of them (~0.2-0.4 s with the EC busy and ~470
+/// GPE interrupts a second when polled every second). Needs setup (ec_get owned by the user).
+pub fn ec_get(addr: u8) -> Option<u8> {
+    let _g = EC_GET.lock().unwrap();
+    fs::write(msi("debug/ec_get"), format!("{addr:02x}")).ok()?;
+    u8::from_str_radix(&rd(msi("debug/ec_get"))?, 16).ok()
+}
+
 /// Parses msi-ec's `debug/ec_dump` (world-readable) into 256 bytes.
 pub fn ec_dump() -> Option<[u8; 256]> {
     let text = fs::read_to_string(msi("debug/ec_dump")).ok()?;
@@ -255,6 +267,16 @@ pub fn fan_temps(ec: &[u8; 256]) -> FanTemps {
     f
 }
 
+/// Same as `fan_temps`, byte by byte (12 EC reads instead of 256).
+fn fan_temps_get() -> Option<FanTemps> {
+    let mut f = FanTemps::default();
+    for i in 0..6 {
+        f.cpu[i] = ec_get((CPU_T + i) as u8)?;
+        f.gpu[i] = ec_get((GPU_T + i) as u8)?;
+    }
+    Some(f)
+}
+
 fn write_tables(c: &Curve) -> Result<(), String> {
     for i in 0..7 {
         ec_set((CPU_S + i) as u8, c.cpu[i])?;
@@ -408,11 +430,31 @@ pub struct Status {
 pub struct Sampler {
     rapl_last: Mutex<Option<(u64, Instant)>>,
     gpu_cache: Mutex<Option<(Gpu, Instant)>>,
+    /// Never changes while running: read once (it is a 16-byte EC sequence read).
+    fw: Mutex<Option<String>>,
+    /// MSI's temperature steps: fixed in the EC (we only ever write the speeds), read once.
+    temps: Mutex<Option<FanTemps>>,
 }
 
 impl Sampler {
     pub fn new() -> Self {
-        Sampler { rapl_last: Mutex::new(None), gpu_cache: Mutex::new(None) }
+        Sampler { rapl_last: Mutex::new(None), gpu_cache: Mutex::new(None), fw: Mutex::new(None), temps: Mutex::new(None) }
+    }
+
+    fn fw(&self) -> Option<String> {
+        let mut c = self.fw.lock().unwrap();
+        if c.is_none() {
+            *c = rd(msi("fw_version"));
+        }
+        c.clone()
+    }
+
+    fn temps(&self, dump: Option<&[u8; 256]>) -> Option<FanTemps> {
+        let mut c = self.temps.lock().unwrap();
+        if c.is_none() {
+            *c = dump.map(fan_temps).or_else(fan_temps_get);
+        }
+        c.clone()
     }
 
     fn cpu_watts(&self) -> Option<f32> {
@@ -456,9 +498,22 @@ impl Sampler {
         g
     }
 
-    pub fn sample(&self) -> Status {
-        let ec = ec_dump();
-        let bat = battery_dir();
+    /// `full`: a window is showing the details (fans, keyboard, battery). Otherwise only what
+    /// the tray, the top-bar extension and the background loop use is read, which keeps the
+    /// EC almost idle while Banshee sits in the tray.
+    pub fn sample(&self, full: bool) -> Status {
+        let debug = debug_loaded();
+        let fan_byte = if debug { ec_get(EC_FAN_MODE) } else { None };
+        // Byte reads need setup; without it the world-readable dump is the only way in, and
+        // it is only worth its cost while a window shows the values.
+        let dump = if full && debug && fan_byte.is_none() { ec_dump() } else { None };
+        let byte = |a: usize| match &dump {
+            Some(d) => Some(d[a]),
+            None if full && fan_byte.is_some() => ec_get(a as u8),
+            None => None,
+        };
+        let fan_byte = fan_byte.or_else(|| dump.as_ref().map(|d| d[EC_FAN_MODE as usize]));
+        let bat = if full { battery_dir() } else { None };
         let battery = bat
             .as_ref()
             .map(|b| {
@@ -488,25 +543,25 @@ impl Sampler {
 
         Status {
             msi: msi_loaded(),
-            debug: ec.is_some(),
+            debug,
             writable: writable(),
-            fw: rd(msi("fw_version")),
+            fw: self.fw(),
             profile: current_profile(),
             cooler_boost: rd(msi("cooler_boost")).as_deref() == Some("on"),
-            fn_right: rd(msi("fn_key")).as_deref() == Some("right"),
-            kbd: ec.map(|e| (e[EC_KBD] & 0x0F).min(3)),
+            fn_right: full && rd(msi("fn_key")).as_deref() == Some("right"),
+            kbd: byte(EC_KBD).map(|b| (b & 0x0F).min(3)),
             cpu_temp: rd_num(msi("cpu/realtime_temperature")),
-            cpu_fan_pct: rd_num(msi("cpu/realtime_fan_speed")),
-            rpm_cpu: ec.map(|e| rpm(e[EC_RPM_CPU])),
-            rpm_gpu: ec.map(|e| rpm(e[EC_RPM_GPU])),
+            cpu_fan_pct: if full { rd_num(msi("cpu/realtime_fan_speed")) } else { None },
+            rpm_cpu: byte(EC_RPM_CPU).map(rpm),
+            rpm_gpu: byte(EC_RPM_GPU).map(rpm),
             cpu_watts: self.cpu_watts(),
             gpu: self.gpu(),
             battery,
             gfx: gfx_state(),
-            fan_curve: ec.map(|e| e[EC_FAN_MODE as usize] == FAN_ADVANCED).unwrap_or(false),
-            duty_cpu: ec.map(|e| e[EC_DUTY_CPU]),
-            duty_gpu: ec.map(|e| e[EC_DUTY_GPU]),
-            fan_temps: ec.as_ref().map(fan_temps),
+            fan_curve: fan_byte == Some(FAN_ADVANCED),
+            duty_cpu: byte(EC_DUTY_CPU),
+            duty_gpu: byte(EC_DUTY_GPU),
+            fan_temps: if full && debug { self.temps(dump.as_ref()) } else { None },
         }
     }
 }
