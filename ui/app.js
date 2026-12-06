@@ -25,6 +25,7 @@ function gauge(name, num, sub, frac, sleeping) {
   ring(name, frac);
 }
 
+const TURBO_SUB = { "4000": "≤4,0 GHz", "3000": "≤3,0 GHz", off: "sin turbo" };
 const w = (x) => (x == null ? "" : `${x.toFixed(x < 10 ? 1 : 0)} W`);
 
 function render(v) {
@@ -46,6 +47,11 @@ function render(v) {
     banner.hidden = false; banner.classList.remove("err");
     $("#bannerText").textContent = "Solo lectura";
     $("#setupBtn").hidden = false;
+  } else if (!s.turbo_writable) {
+    // set up before the turbo control existed: one more pkexec adds its permission
+    banner.hidden = false; banner.classList.remove("err");
+    $("#bannerText").textContent = "Turbo CPU: falta permiso";
+    $("#setupBtn").hidden = false;
   } else {
     banner.hidden = true;
   }
@@ -57,7 +63,8 @@ function render(v) {
   $("#powerLabel").textContent = b.ac ? "AC" : `${b.pct ?? "--"} %`;
 
   // gauges
-  gauge("cpu", s.cpu_temp, w(s.cpu_watts), (s.cpu_temp || 0) / 100);
+  const cap = TURBO_SUB[s.turbo] || "";
+  gauge("cpu", s.cpu_temp, [w(s.cpu_watts), cap].filter(Boolean).join(" · "), (s.cpu_temp || 0) / 100);
   if (s.gpu.awake) gauge("gpu", s.gpu.temp, `RTX · ${w(s.gpu.watts)}`, (s.gpu.temp || 0) / 100);
   else gauge("gpu", "zZ", s.gfx && s.gfx.booted === "igpu" ? "desactivada" : "dormida", 0, true);
   const boostRpm = 6200;
@@ -84,6 +91,7 @@ function render(v) {
   bo.disabled = ro;
   $("#boostSub").textContent = s.cooler_boost ? `ON · ${s.rpm_cpu ?? "--"} rpm` : "OFF";
 
+  seg("#turbo", s.turbo, ro || !s.turbo_writable);
   seg("#kbd", s.kbd == null ? null : String(s.kbd), ro || !s.debug);
   seg("#charge", v.travel_active ? "travel" : String(v.charge_limit), ro);
   seg("#fn", s.fn_right ? "right" : "left", ro);
@@ -153,6 +161,7 @@ document.addEventListener("keydown", (e) => {
 });
 $$(".profile").forEach((el) => el.addEventListener("click", () => act("set_profile", { id: el.dataset.p })));
 $("#boost").addEventListener("click", () => act("set_boost", { on: !view?.status.cooler_boost }));
+$$("#turbo button").forEach((el) => el.addEventListener("click", () => act("set_turbo", { id: el.dataset.v })));
 $$("#kbd button").forEach((el) => el.addEventListener("click", () => act("set_kbd", { level: Number(el.dataset.v) })));
 $$("#charge button").forEach((el) => el.addEventListener("click", () => {
   if (el.dataset.v === "travel") act("set_travel", { on: !view?.travel_active });

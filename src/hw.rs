@@ -322,6 +322,96 @@ pub fn set_charge_limit(pct: u8) -> Result<(), String> {
     wr(b.join("charge_control_end_threshold"), &pct.clamp(20, 100).to_string())
 }
 
+// ---------- CPU turbo ----------
+
+const PSTATE_NO_TURBO: &str = "/sys/devices/system/cpu/intel_pstate/no_turbo";
+const CPUFREQ: &str = "/sys/devices/system/cpu/cpufreq";
+
+/// How far the cores may boost. A cap is the top frequency of every core (cores whose own
+/// maximum is lower, the E and LP-E cores, keep theirs); `Off` disables turbo outright, which on
+/// the Core Ultra 9 185H leaves the P-cores at their 2.3 GHz base clock.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, serde::Deserialize)]
+pub enum Turbo {
+    #[serde(rename = "max")]
+    Max,
+    #[serde(rename = "4000")]
+    Cap4000,
+    #[serde(rename = "3000")]
+    Cap3000,
+    #[serde(rename = "off")]
+    Off,
+}
+
+impl Default for Turbo {
+    fn default() -> Self {
+        Turbo::Max
+    }
+}
+
+impl Turbo {
+    pub fn from_id(s: &str) -> Option<Turbo> {
+        serde_json::from_value(serde_json::Value::String(s.into())).ok()
+    }
+
+    fn cap_khz(self) -> Option<u32> {
+        match self {
+            Turbo::Cap4000 => Some(4_000_000),
+            Turbo::Cap3000 => Some(3_000_000),
+            _ => None,
+        }
+    }
+}
+
+fn cpufreq_policies() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(CPUFREQ)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("policy")))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// True when the user may change the turbo setting (setup includes the cpufreq files).
+pub fn turbo_writable() -> bool {
+    let w = |p: &Path| OpenOptions::new().write(true).open(p).is_ok();
+    w(Path::new(PSTATE_NO_TURBO)) && cpufreq_policies().iter().all(|p| w(&p.join("scaling_max_freq")))
+}
+
+pub fn set_turbo(t: Turbo) -> Result<(), String> {
+    wr(PSTATE_NO_TURBO, if t == Turbo::Off { "1" } else { "0" })?;
+    for p in cpufreq_policies() {
+        let Some(max) = rd_num::<u32>(p.join("cpuinfo_max_freq")) else { continue };
+        let target = t.cap_khz().map_or(max, |c| c.min(max));
+        wr(p.join("scaling_max_freq"), &target.to_string())?;
+    }
+    Ok(())
+}
+
+/// The setting the cores are running with now; None when it matches none of ours (set by
+/// hand or another tool). intel_pstate rounds caps to its performance steps, hence the slack.
+pub fn turbo_state() -> Option<Turbo> {
+    if rd(PSTATE_NO_TURBO)? == "1" {
+        return Some(Turbo::Off);
+    }
+    let (mut top, mut top_max) = (0u32, 0u32);
+    for p in cpufreq_policies() {
+        top = top.max(rd_num(p.join("scaling_max_freq")).unwrap_or(0));
+        top_max = top_max.max(rd_num(p.join("cpuinfo_max_freq")).unwrap_or(0));
+    }
+    let near = |a: u32, b: u32| a.abs_diff(b) <= 60_000;
+    if top == 0 {
+        None
+    } else if near(top, top_max) {
+        Some(Turbo::Max)
+    } else {
+        [Turbo::Cap4000, Turbo::Cap3000].into_iter().find(|t| near(top, t.cap_khz().unwrap()))
+    }
+}
+
 // ---------- graphics mode ----------
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -425,6 +515,8 @@ pub struct Status {
     pub duty_cpu: Option<u8>,
     pub duty_gpu: Option<u8>,
     pub fan_temps: Option<FanTemps>,
+    pub turbo: Option<Turbo>,
+    pub turbo_writable: bool,
 }
 
 pub struct Sampler {
@@ -562,6 +654,8 @@ impl Sampler {
             duty_cpu: byte(EC_DUTY_CPU),
             duty_gpu: byte(EC_DUTY_GPU),
             fan_temps: if full && debug { self.temps(dump.as_ref()) } else { None },
+            turbo: turbo_state(),
+            turbo_writable: turbo_writable(),
         }
     }
 }

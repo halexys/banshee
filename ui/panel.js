@@ -27,7 +27,16 @@ function render(v) {
   bo.disabled = !s.writable;
   $("#pboostv").textContent = s.cooler_boost ? "ON" : "OFF";
   $("#ppanic").disabled = !s.writable;
+
+  const tu = $("#pturbo");
+  tu.classList.toggle("on", !!s.turbo && s.turbo !== "max");
+  tu.disabled = !s.turbo_writable;
+  $("#pturbov").textContent = TURBO_LABEL[s.turbo] || "--";
 }
+
+// one click steps down MAX → 4,0 → 3,0 → OFF and back to MAX
+const TURBO_STEPS = ["max", "4000", "3000", "off"];
+const TURBO_LABEL = { max: "MAX", "4000": "4,0", "3000": "3,0", off: "OFF" };
 
 async function act(cmd, args) {
   try { render(await invoke(cmd, args)); } catch (e) { console.error(e); }
@@ -36,6 +45,10 @@ async function act(cmd, args) {
 document.querySelectorAll(".pp button").forEach((el) =>
   el.addEventListener("click", () => act("set_profile", { id: el.dataset.p })));
 $("#pboost").addEventListener("click", () => act("set_boost", { on: !view?.status.cooler_boost }));
+$("#pturbo").addEventListener("click", () => {
+  const i = TURBO_STEPS.indexOf(view?.status.turbo);
+  act("set_turbo", { id: TURBO_STEPS[(i + 1) % TURBO_STEPS.length] });
+});
 $("#popen").addEventListener("click", () => invoke("open_main"));
 $("#ppanic").addEventListener("click", () => act("panic_reset", {}));
 

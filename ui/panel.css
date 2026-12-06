@@ -18,6 +18,7 @@ html, body.panel-body { background: transparent !important; overflow: hidden; }
 .pboost svg { width: 22px; height: 22px; }
 .pboost b { font-family: var(--mono); }
 .pboost.on { border-color: var(--orange); background: var(--orange); color: #14100B; }
+.pturbo.on { border-color: var(--teal); background: var(--teal); color: #0B0E11; }
 .pf { display: flex; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
 .pf button { height: 38px; border-radius: 8px; border: 1px solid var(--line2); background: var(--panel); display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; font-size: 14px; }
 .pf button svg { width: 18px; height: 18px; }

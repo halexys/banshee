@@ -1,6 +1,6 @@
 //! User settings, stored in ~/.config/banshee/config.json.
 
-use crate::hw::{self, Curve, Profile};
+use crate::hw::{self, Curve, Profile, Turbo};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,6 +23,8 @@ pub struct Config {
     pub scenario_key: bool,
     /// default GNOME shortcuts already written once
     pub shortcuts_installed: bool,
+    /// CPU boost limit, re-applied after boot and resume
+    pub turbo: Turbo,
 }
 
 impl Default for Config {
@@ -37,6 +39,7 @@ impl Default for Config {
             curve_profiles: Vec::new(),
             scenario_key: true,
             shortcuts_installed: false,
+            turbo: Turbo::Max,
         }
     }
 }
@@ -107,6 +110,12 @@ impl Config {
         hw::set_charge_limit(self.effective_limit())?;
         if let Some(k) = self.kbd {
             hw::set_kbd(k)?;
+        }
+        // its permission comes from a newer setup than the rest: never let it block the others
+        if self.turbo != Turbo::Max || hw::turbo_state() != Some(Turbo::Max) {
+            if let Err(e) = hw::set_turbo(self.turbo) {
+                eprintln!("turbo: {e}");
+            }
         }
         Ok(())
     }

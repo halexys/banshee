@@ -92,9 +92,11 @@ impl App {
     /// Known-good state: Balanced, MSI's own fan table, no boost (the curve stays saved).
     fn panic_reset(&self) -> Result<(), String> {
         let _ = hw::set_cooler_boost(false);
+        let _ = hw::set_turbo(hw::Turbo::Max);
         hw::apply_profile(Profile::Balanced)?;
         let mut c = self.cfg.lock().unwrap();
         c.profile = Profile::Balanced;
+        c.turbo = hw::Turbo::Max;
         c.save();
         hw::release_curve(Profile::Balanced)
     }
@@ -239,6 +241,19 @@ fn panic_reset(app: AppHandle, st: State<Shared>) -> Result<View, String> {
 #[tauri::command]
 fn set_boost(app: AppHandle, st: State<Shared>, on: bool) -> Result<View, String> {
     hw::set_cooler_boost(on)?;
+    refresh_ui(&app, &st);
+    Ok(view(&st))
+}
+
+#[tauri::command]
+fn set_turbo(app: AppHandle, st: State<Shared>, id: String) -> Result<View, String> {
+    let t = hw::Turbo::from_id(&id).ok_or("unknown turbo level")?;
+    hw::set_turbo(t)?;
+    {
+        let mut c = st.cfg.lock().unwrap();
+        c.turbo = t;
+        c.save();
+    }
     refresh_ui(&app, &st);
     Ok(view(&st))
 }
@@ -675,7 +690,7 @@ fn main() {
     tauri::Builder::default()
         .manage(shared.clone())
         .invoke_handler(tauri::generate_handler![
-            get_status, open_main, panic_reset, set_profile, set_boost, set_kbd, set_charge, set_travel, set_fn, set_curve, set_curve_profile, get_shortcuts, set_shortcut, set_scenario_key, open_gnome_keys, set_gpu_mode, run_setup
+            get_status, open_main, panic_reset, set_profile, set_boost, set_turbo, set_kbd, set_charge, set_travel, set_fn, set_curve, set_curve_profile, get_shortcuts, set_shortcut, set_scenario_key, open_gnome_keys, set_gpu_mode, run_setup
         ])
         .setup(move |app| {
             let h = app.handle().clone();

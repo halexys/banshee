@@ -3,6 +3,7 @@
 //! - loads msi-ec with debug=1 on every boot (EC dump / ec_set attributes)
 //! - a udev rule hands the control attributes to the invoking user, so the app
 //!   never runs as root and needs no password for everyday changes
+//! - a tmpfiles.d entry does the same for the CPU turbo controls (intel_pstate/cpufreq)
 //! - applies the same ownership right now, so no re-login is needed
 
 use crate::hw;
@@ -12,6 +13,16 @@ use std::process::Command;
 
 const MODPROBE: &str = "/etc/modprobe.d/banshee.conf";
 const RULES: &str = "/etc/udev/rules.d/90-banshee.rules";
+/// cpufreq files raise no udev event of their own: systemd-tmpfiles hands them over at boot.
+const TMPFILES: &str = "/etc/tmpfiles.d/banshee.conf";
+
+fn tmpfiles(uid: u32) -> String {
+    format!(
+        "# Written by Banshee (banshee --setup). Gives uid {uid} the CPU turbo controls.\n\
+         z /sys/devices/system/cpu/intel_pstate/no_turbo 0644 {uid} - - -\n\
+         z /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq 0644 {uid} - - -\n"
+    )
+}
 const MSI_ATTRS: &str = "shift_mode fan_mode super_battery cooler_boost fn_key win_key debug/ec_set debug/ec_get";
 
 fn rules(uid: u32) -> String {
@@ -52,10 +63,12 @@ pub fn run() -> Result<(), String> {
     fs::write(MODPROBE, "# Written by Banshee: EC dump / ec_set attributes\noptions msi_ec debug=1\n")
         .map_err(|e| format!("{MODPROBE}: {e}"))?;
     fs::write(RULES, rules(uid)).map_err(|e| format!("{RULES}: {e}"))?;
-    for f in [MODPROBE, RULES] {
+    fs::write(TMPFILES, tmpfiles(uid)).map_err(|e| format!("{TMPFILES}: {e}"))?;
+    for f in [MODPROBE, RULES, TMPFILES] {
         let _ = fs::set_permissions(f, std::os::unix::fs::PermissionsExt::from_mode(0o644));
     }
     let _ = Command::new("udevadm").args(["control", "--reload"]).status();
+    let _ = Command::new("systemd-tmpfiles").args(["--create", TMPFILES]).status();
 
     // Reload msi-ec so debug=1 takes effect now (the bind event also runs the rule).
     if !hw::debug_loaded() {

@@ -13,6 +13,8 @@ Panel de control para el **MSI Prestige 16 AI Studio B1VFG** (EC `15A2EMS1`) en 
 - **Curva de ventiladores** CPU y GPU, de 0 a 150 % (150 = velocidad máxima real), con formas rápidas,
   zonas de ruido, punto en vivo y asignación por perfil.
 - **Límite de carga** (60 / 80 / 100) y modo viaje (100 % durante 7 días).
+- **Turbo CPU**: tope de frecuencia MAX / 4,0 / 3,0 GHz u OFF (sin turbo, núcleos P a 2,3 GHz), para jugar
+  con menos calor. También en el panel rápido.
 - **Teclado** (retroiluminación 0-3), **Fn ⇄ Win** y **modo gráfico** Híbrido / Solo integrada (al reiniciar).
 - **Estado en vivo**: temperaturas, rpm, vatios de CPU y GPU (sin despertar la RTX), batería.
 - **Barra de GNOME**: extensión propia (va dentro del binario) con el banshee del color del perfil,
@@ -22,7 +24,7 @@ Panel de control para el **MSI Prestige 16 AI Studio B1VFG** (EC `15A2EMS1`) en 
   curva propia, panel rápido. Por defecto Ctrl+Alt+P, Ctrl+Alt+1…4, Ctrl+Alt+B, Ctrl+Alt+C y Super+G.
 - **Tecla de escenario F7** (experimental): cambia de perfil. En Linux no llega como tecla (msi_wmi no conoce el
   evento), así que Banshee la detecta en el registro del kernel.
-- Restaura perfil, curva, límite y teclado al arrancar y al volver de suspensión.
+- Restaura perfil, curva, límite, teclado y turbo al arrancar y al volver de suspensión.
 
 ## Requisitos
 
