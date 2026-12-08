@@ -4,14 +4,13 @@
 //! so they work with Banshee closed and both places stay in sync. Each one runs
 //! `banshee --<action>`, which hands the action to the running instance.
 //!
-//! The scenario key never becomes a key event on Linux: msi_wmi receives its WMI event, does
-//! not know the code and only logs "Unknown event received". Banshee follows the kernel log
-//! and treats such a burst as a press (experimental).
+//! The scenario key (F7 in multimedia mode) reaches the internal keyboard as scancode 0x91 =
+//! KEY_PROG1, i.e. XF86Launch1, so it is one more GNOME custom keybinding. (msi_wmi also logs
+//! "Unknown event received" for it, but it logs the same for every Fn key: volume, brightness…
+//! so that message cannot tell them apart.)
 
 use serde::Serialize;
-use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 const SCHEMA: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const BASE: &str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/";
@@ -104,6 +103,11 @@ pub fn set(id: &str, accel: &str) -> Result<(), String> {
             l.retain(|x| x != &path(other));
         }
     }
+    write_binding(l, id, name, flag, accel)
+}
+
+fn write_binding(mut l: Vec<String>, id: &str, name: &str, flag: &str, accel: &str) -> Result<(), String> {
+    let p = path(id);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let cmd = format!("{} {flag}", exe.display()).trim().to_string();
     gs_set(&reloc(id), "name", &gv(name))?;
@@ -113,6 +117,26 @@ pub fn set(id: &str, accel: &str) -> Result<(), String> {
         l.push(p);
     }
     set_list(&l)
+}
+
+/// MSI scenario key: (id, label, CLI flag, accelerator).
+const SCENARIO: (&str, &str, &str, &str) = ("scenario", "Banshee: tecla de escenario (F7)", "--cycle", "XF86Launch1");
+
+/// Turns the scenario key (cycle profile) on or off.
+pub fn set_scenario(on: bool) -> Result<(), String> {
+    let (id, name, flag, accel) = SCENARIO;
+    let mut l = list();
+    if gs_get(SCHEMA, "custom-keybindings").is_none() {
+        return Ok(()); // not GNOME
+    }
+    if on {
+        write_binding(l, id, name, flag, accel)
+    } else if l.contains(&path(id)) {
+        l.retain(|x| x != &path(id));
+        set_list(&l)
+    } else {
+        Ok(())
+    }
 }
 
 /// First run on GNOME: put the default shortcuts in place.
@@ -131,7 +155,7 @@ pub fn install_defaults() {
 pub fn refresh_commands() {
     let l = list();
     let Ok(exe) = std::env::current_exe() else { return };
-    for (id, _, flag, _) in ACTIONS {
+    for (id, _, flag, _) in ACTIONS.into_iter().chain([SCENARIO]) {
         if l.contains(&path(id)) {
             let cmd = format!("{} {flag}", exe.display()).trim().to_string();
             if gs_get(&reloc(id), "command").map(|c| c.trim_matches('\'') != cmd).unwrap_or(false) {
@@ -143,54 +167,4 @@ pub fn refresh_commands() {
 
 pub fn open_gnome_settings() {
     let _ = Command::new("gnome-control-center").arg("keyboard").stdin(Stdio::null()).spawn();
-}
-
-/// Follows the kernel log and calls `on_press` for each scenario-key press. A press shows up
-/// as a short burst of "msi_wmi: Unknown event received"; bursts that come with an unknown
-/// keyboard scancode belong to some other key and are ignored. Runs until journalctl exits.
-pub fn watch_scenario_key(enabled: impl Fn() -> bool + Send + 'static, on_press: impl Fn() + Send + 'static) {
-    std::thread::spawn(move || loop {
-        let child = Command::new("journalctl")
-            .args(["-k", "-f", "-n", "0", "-o", "cat", "--no-pager"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        let Ok(mut child) = child else { return };
-        let Some(out) = child.stdout.take() else { return };
-        let (tx, rx) = std::sync::mpsc::channel::<bool>();
-        std::thread::spawn(move || {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                if line.contains("msi_wmi: Unknown event received") {
-                    let _ = tx.send(true);
-                } else if line.contains("atkbd") && line.contains("Unknown key") {
-                    let _ = tx.send(false);
-                }
-            }
-        });
-        let mut burst: Option<(Instant, bool)> = None; // (last event, other key seen)
-        let mut last_fire = Instant::now() - Duration::from_secs(10);
-        loop {
-            match rx.recv_timeout(Duration::from_millis(150)) {
-                Ok(wmi) => {
-                    let now = Instant::now();
-                    let other = burst.map(|b| b.1).unwrap_or(false) || !wmi;
-                    burst = Some((now, other));
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some((t, other)) = burst {
-                        if t.elapsed() > Duration::from_millis(350) {
-                            burst = None;
-                            if !other && enabled() && last_fire.elapsed() > Duration::from_secs(1) {
-                                last_fire = Instant::now();
-                                on_press();
-                            }
-                        }
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        let _ = child.kill();
-        std::thread::sleep(Duration::from_secs(5));
-    });
 }

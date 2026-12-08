@@ -22,8 +22,8 @@ Panel de control para el **MSI Prestige 16 AI Studio B1VFG** (EC `15A2EMS1`) en 
   panel rápido. Sin GNOME, icono de bandeja normal.
 - **Atajos globales** (pantalla Atajos o Ajustes → Teclado de GNOME): siguiente perfil, cada perfil, Fan Boost,
   curva propia, panel rápido. Por defecto Ctrl+Alt+P, Ctrl+Alt+1…4, Ctrl+Alt+B, Ctrl+Alt+C y Super+G.
-- **Tecla de escenario F7** (experimental): cambia de perfil. En Linux no llega como tecla (msi_wmi no conoce el
-  evento), así que Banshee la detecta en el registro del kernel.
+- **Tecla de escenario F7**: cambia de perfil. Llega al teclado como XF86Launch1 y Banshee la registra como atajo
+  de GNOME (funciona aunque la app esté cerrada); el resto de teclas Fn no la activan.
 - Restaura perfil, curva, límite, teclado y turbo al arrancar y al volver de suspensión.
 
 ## Requisitos

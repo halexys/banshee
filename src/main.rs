@@ -366,6 +366,9 @@ fn set_scenario_key(st: State<Shared>, on: bool) -> ShortcutsView {
         c.scenario_key = on;
         c.save();
     }
+    if let Err(e) = keys::set_scenario(on) {
+        eprintln!("scenario key: {e}");
+    }
     shortcuts_view(&st)
 }
 
@@ -709,17 +712,11 @@ fn main() {
                     } else {
                         keys::refresh_commands();
                     }
+                    let on = st.cfg.lock().unwrap().scenario_key;
+                    if let Err(e) = keys::set_scenario(on) {
+                        eprintln!("scenario key: {e}");
+                    }
                 });
-                let st2 = shared.clone();
-                let h2 = h.clone();
-                keys::watch_scenario_key(
-                    move || st2.cfg.lock().unwrap().scenario_key && hw::writable(),
-                    move || {
-                        if let Err(e) = run_action(&h2, "cycle") {
-                            eprintln!("scenario key: {e}");
-                        }
-                    },
-                );
             }
             if !start_hidden {
                 tray::show_main(&h);
